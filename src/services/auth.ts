@@ -54,8 +54,8 @@ export class AuthService {
     return jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as TokenPayload;
   }
 
-  async login(email: string, password: string): Promise<string> {
-        const user = await UserModel.findOne({ email }).select('+passwordHash');
+    async login(email: string, password: string): Promise<{ token: string; user: PublicUser }> {
+    const user = await UserModel.findOne({ email }).select('+passwordHash');
     if (!user) {
       throw new UnauthorizedError("Invalid email or password");
     }
@@ -70,7 +70,8 @@ export class AuthService {
       await user.save();
     }
 
-    return this.createToken({ sub: user._id.toString(), email: user.email });
+    const token = this.createToken({ sub: user._id.toString(), email: user.email });
+    return { token, user: { _id: user._id.toString(), name: user.name, email: user.email } };
   }
     async getUserById(id: string): Promise<PublicUser> {
     const user = await UserModel.findById(id).lean();
