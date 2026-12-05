@@ -1,7 +1,9 @@
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
-import { mongo } from 'mongoose';
+import crypto from 'node:crypto'
+import { Types, mongo } from 'mongoose';
 import { UserModel } from '../model/users';
+import { RefreshTokenModel } from '../model/refreshToken';
 import { env } from '../config/env';
 import { UnauthorizedError, UserAlreadyExistsError } from '../utils/apperrors';
 
@@ -10,6 +12,7 @@ import { UnauthorizedError, UserAlreadyExistsError } from '../utils/apperrors';
 export interface TokenPayload {
   sub: string;     // the user's _id
   email: string;
+  name: string // the user's name
 }
 
 export interface PublicUser {
@@ -17,6 +20,15 @@ export interface PublicUser {
   name: string;
   email: string;
 }
+
+// What login and refresh hand back to the controller
+export interface AuthTokens {
+  accessToken: string;  // short-lived JWT, sent in the JSON body
+  refreshToken: string; // long-lived random string, sent as an httpOnly cookie
+}
+
+// How long a refresh token lasts (the controller uses this for the cookie too)
+export const REFRESH_TOKEN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 // OWASP minimum settings for Argon2id: 19 MiB memory, 2 iterations, 1 thread
 const hashOptions = {
@@ -54,7 +66,33 @@ export class AuthService {
     return jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as TokenPayload;
   }
 
-  async login(email: string, password: string): Promise<{ token: string; user: PublicUser }> {
+  // SHA-256 (not Argon2) is fine here: the token is long and random, so there's
+  // nothing to brute-force, and a fast hash lets us look it up directly.
+  private hashRefreshToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  // Creates a new access token + refresh token pair and saves the refresh token.
+  private async issueTokens(user: { _id: Types.ObjectId; email: string; name: string }): Promise<AuthTokens> {
+    // 32 random bytes: far too many possibilities to guess
+    const refreshToken = crypto.randomBytes(32).toString('base64url');
+
+    await RefreshTokenModel.create({
+      tokenHash: this.hashRefreshToken(refreshToken),
+      userId: user._id,
+      expiresAt: new Date(Date.now() + 7*24*60*60*1000),
+    });
+
+    const accessToken = this.createToken({
+      sub: user._id.toString(),
+      email: user.email,
+      name: user.name,
+    });
+
+    return { accessToken, refreshToken };
+  }
+
+  async login(email: string, password: string): Promise<AuthTokens> {
     const user = await UserModel.findOne({ email }).select('+passwordHash');
     if (!user) {
       throw new UnauthorizedError("Invalid email or password");
@@ -70,8 +108,7 @@ export class AuthService {
       await user.save();
     }
 
-    const token = this.createToken({ sub: user._id.toString(), email: user.email });
-    return { token, user: { _id: user._id.toString(), name: user.name, email: user.email } };
+    return this.issueTokens(user);
   }
 
   async getUserById(id: string): Promise<PublicUser> {

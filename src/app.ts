@@ -1,5 +1,6 @@
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import swaggerUi from 'swagger-ui-express';
 import carRoutes from './routes/cars';
 import {authenticateKey} from './middleware/auth.middleware';
@@ -7,12 +8,16 @@ import { requestLogger } from './middleware/logger.middleware';
 import { swaggerSpec } from './config/swagger';
 import { errorHandler } from './middleware/error.middleware';
 import authRoutes from './routes/auth';
+import { env } from './config/env';
 
 export const app: Application = express();
 
-app.use(cors());
+app.use(cors( {origin: env.corsOrigin,
+    credentials: true}))
 
 app.use(express.json());
+
+app.use(cookieParser());
 
 app.use(requestLogger);
 
